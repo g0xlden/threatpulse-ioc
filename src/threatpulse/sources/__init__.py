@@ -59,6 +59,7 @@ def parse_domains(path: Path) -> Index:
 def add_url(index: Index, value: str) -> None:
     try:
         indicator = normalize(value)
+        indicator.value.encode("utf-8")
     except ValueError:
         return
     if indicator.kind == "url":

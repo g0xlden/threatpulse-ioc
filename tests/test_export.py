@@ -1,4 +1,5 @@
 import csv
+import gzip
 import json
 import os
 
@@ -153,6 +154,27 @@ def test_export_keeps_content_and_date_from_same_snapshot(cached_feeds, tmp_path
                 "observed_at": "2024-01-02T00:00:00.000Z",
             }
         ]
+
+
+@pytest.mark.parametrize("format_", ["stix", "csv"])
+def test_export_skips_non_utf8_phishtank_url(cached_feeds, tmp_path, format_):
+    raw, _ = Cache().paths(cached_feeds["phishtank"])
+    entries = json.loads(gzip.decompress(raw.read_bytes()))
+    entries.append({"verified": "yes", "online": "yes", "url": "https://example.test/\ud800"})
+    raw.write_bytes(gzip.compress(json.dumps(entries).encode("utf-8")))
+
+    path = tmp_path / "indicators"
+    result = runner.invoke(
+        cli.app, ["export", "--format", format_, "--output", str(path), "--source", "phishtank"]
+    )
+    assert result.exit_code == 0, result.output
+    if format_ == "stix":
+        bundle = json.loads(path.read_text(encoding="utf-8"))
+        values = [indicator["name"] for indicator in bundle["objects"]]
+    else:
+        with path.open(encoding="utf-8", newline="") as data:
+            values = [row["value"] for row in csv.DictReader(data)]
+    assert values == ["https://support.example.test/check"]
 
 
 @pytest.mark.parametrize(

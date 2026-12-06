@@ -125,6 +125,36 @@ def test_export_skips_unreadable_feeds(cached_feeds, tmp_path):
         assert {row["source"] for row in csv.DictReader(data)} == {"cins"}
 
 
+def test_export_keeps_content_and_date_from_same_snapshot(cached_feeds, tmp_path, monkeypatch):
+    raw, _ = Cache().paths(cached_feeds["tor"])
+    replacement = raw.with_name("replacement")
+    replacement.write_text("192.0.2.42\n", encoding="utf-8")
+    os.utime(replacement, (1704153600, 1704153600))
+    read = Cache.read
+
+    def refresh_after_read(cache, source):
+        index = read(cache, source)
+        if replacement.exists():
+            replacement.replace(raw)
+        return index
+
+    monkeypatch.setattr(Cache, "read", refresh_after_read)
+    path = tmp_path / "indicators.csv"
+    result = runner.invoke(
+        cli.app, ["export", "--format", "csv", "--output", str(path), "--source", "tor"]
+    )
+    assert result.exit_code == 0, result.output
+    with path.open(encoding="utf-8", newline="") as data:
+        assert list(csv.DictReader(data)) == [
+            {
+                "type": "ip",
+                "value": "192.0.2.42",
+                "source": "tor",
+                "observed_at": "2024-01-02T00:00:00.000Z",
+            }
+        ]
+
+
 @pytest.mark.parametrize(
     ("options", "status", "message"),
     [

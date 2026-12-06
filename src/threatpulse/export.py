@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from os.path import samestat
 from pathlib import Path
 from typing import TextIO
 from uuid import uuid4
@@ -57,13 +58,19 @@ def stix_timestamp(value: datetime) -> str:
 
 
 def read_source(cache: Cache, source: Source[Index], kinds: set[IOCType]) -> Iterator[Record]:
-    index = cache.read(source)
     raw, _ = cache.paths(source)
     try:
-        timestamp = raw.stat().st_mtime
+        for _ in range(2):
+            before = raw.stat()
+            index = cache.read(source)
+            after = raw.stat()
+            if samestat(before, after) and before.st_mtime_ns == after.st_mtime_ns:
+                break
+        else:
+            raise FetchError("Cached data changed during export; retry after threatpulse update")
     except OSError as exc:
         raise FetchError("No readable cached data; run threatpulse update") from exc
-    observed_at = stix_timestamp(datetime.fromtimestamp(timestamp, UTC))
+    observed_at = stix_timestamp(datetime.fromtimestamp(after.st_mtime, UTC))
 
     def records() -> Iterator[Record]:
         if IOCType.IP in kinds:

@@ -54,3 +54,88 @@ actividad maliciosa. Sin datos tampoco significa «seguro»: mirá si las fuente
 vigentes antes de decidir. No hay una puntuación numérica ni un bloqueo automático.
 El orden CVSS y la marca KEV del comando `cves` son un informe aparte; no modifican
 el veredicto de un indicador.
+
+## 4. Exportar y cargar indicadores
+
+STIX (*Structured Threat Information Expression*) es un estándar de OASIS para
+intercambiar inteligencia de amenazas. El JSON de ThreatPulse es un `bundle` STIX 2.1:
+cada `indicator` lleva un patrón que describe qué buscar. Por ejemplo,
+`[domain-name:value = 'blocked.example.test']` busca un dominio exacto;
+`[ipv4-addr:value ISSUBSET '192.0.2.0/24']` busca una IP que pertenezca a la red.
+El bundle conserva la fuente mediante etiquetas y referencias externas, y la fecha
+de la copia local en `valid_from`. Cada exportación genera identificadores STIX nuevos.
+
+El CSV, en cambio, guarda valores para cruzarlos con eventos en una búsqueda:
+`type,value,source,observed_at`. `observed_at` es la fecha UTC de escritura del
+archivo de caché, no la primera observación del proveedor. Un mismo valor puede
+aparecer en más de una fuente. Usá el CSV como datos de lookup, no como planilla.
+
+```sh
+threatpulse update
+threatpulse export --format stix --output dominios.json --type domain --source cert-pl
+threatpulse export --format csv --output dominios.csv --type domain --source cert-pl
+```
+
+`export` no usa la red, incluso si el TTL venció. Para un análisis actual, primero
+revisá el resultado de `update`. Usá instancias autorizadas y respetá los términos
+de cada fuente: exportar no concede derecho a redistribuir. Algunos importadores
+solo admiten un subconjunto de patrones STIX; verificá en particular los CIDR y
+las etiquetas de contexto antes de habilitar reglas o publicar datos.
+
+### OpenCTI y MISP (STIX)
+
+1. En [OpenCTI](https://docs.opencti.io/latest/usage/import-files/), comprobá que
+   esté habilitado el conector `ImportFileStix`. En **Data import and analyst
+   workbenches**, subí `dominios.json` y ejecutá el conector para ese archivo.
+   Revisá los indicadores y sus patrones en el *workbench* antes de confirmar.
+2. En [MISP](https://github.com/MISP/misp-stix/blob/main/documentation/README.md),
+   abrí la lista de eventos, elegí **Import from… → STIX 2**, y subí
+   `dominios.json` en una instancia con soporte para STIX 2.1. Verificá los
+   atributos del evento creado; revisá los permisos de distribución y los flags
+   IDS antes de publicarlo.
+
+### Microsoft Sentinel (STIX)
+
+1. En **Microsoft Sentinel → Threat management → Threat intelligence**, elegí
+   **Import → Import using a file → JSON**. El
+   [formato de carga de Sentinel](https://learn.microsoft.com/en-us/azure/sentinel/indicators-bulk-file-import)
+   pide un arreglo JSON de objetos STIX, no el bundle completo. Extraelo, por ejemplo:
+
+   ```sh
+   jq '.objects // []' dominios.json > dominios-sentinel.json
+   ```
+
+2. Subí `dominios-sentinel.json` con un nombre de fuente (por ejemplo,
+   `ThreatPulse-CERT.pl`). Revisá el resultado en **Manage file imports** y
+   buscá un indicador importado para confirmar el patrón y la fecha.
+
+### Splunk (CSV)
+
+1. En **Settings → Lookups → Lookup table files → Add new**, elegí la aplicación
+   de destino y subí `dominios.csv`. Comprobá el archivo con
+   `| inputlookup dominios.csv`.
+2. En una búsqueda con eventos cuyo campo de dominio se llame `dest_domain`,
+   agregá `| lookup dominios.csv value AS dest_domain OUTPUT source AS ioc_source observed_at AS ioc_observed_at`.
+   Ajustá el campo a tus eventos; este ejemplo compara dominios exactos.
+3. Para cruzar redes de Spamhaus con IP, exportá esas fuentes a un CSV separado
+   y creá una definición de lookup con tipo de coincidencia `CIDR(value)`.
+
+### Elastic (CSV)
+
+1. En Kibana, buscá **File Data Visualizer**, seleccioná `dominios.csv` e iniciá
+   **Import → Advanced**. En una versión compatible con ES|QL `LOOKUP JOIN`,
+   creá el índice `threatpulse-dominios` con `index.mode` igual a `lookup`.
+   Mapeá `value`, `type` y `source` como `keyword` y `observed_at` como `date`.
+2. Confirmá la carga con `FROM threatpulse-dominios | LIMIT 5` en Discover en
+   modo ES|QL. Para cruzar dominios con eventos que tengan un campo
+   `destination.domain` de tipo `keyword`, adaptá la siguiente búsqueda:
+
+   ```text
+   FROM logs-*
+   | EVAL value = destination.domain
+   | LOOKUP JOIN threatpulse-dominios ON value
+   | WHERE observed_at IS NOT NULL
+   ```
+
+   El ejemplo usa coincidencia exacta. Para rangos CIDR se necesita una
+   estrategia con tipos y consultas de rangos, no un join de texto.

@@ -8,6 +8,7 @@ from rich.console import Console
 from threatpulse import cves as nvd
 from threatpulse.cache import Cache
 from threatpulse.check import normalize, verdict
+from threatpulse.export import ExportFormat, IOCType, read_source, write_export
 from threatpulse.http import HTTP, FetchError
 from threatpulse.report import Format, Report, emit
 from threatpulse.sources import IOC_SOURCES, KEV
@@ -68,6 +69,45 @@ def check(indicator: str, format_: ReportFormat = None, output: OutputFile = Non
         "verdict": verdict([match["confidence"] for match in matches]),
     }
     deliver(Report("check", fields, {"matches": matches, "coverage": coverage}), format_, output)
+
+
+@app.command()
+def export(
+    format_: Annotated[ExportFormat, typer.Option("--format", help="Export format (stix or csv).")],
+    output: Annotated[Path, typer.Option("--output", help="Write the export to this file.")],
+    types: Annotated[
+        list[IOCType] | None, typer.Option("--type", help="Filter by type. Repeatable.")
+    ] = None,
+    sources: Annotated[
+        list[str] | None, typer.Option("--source", help="Filter by feed key. Repeatable.")
+    ] = None,
+) -> None:
+    """Export cached IOCs as STIX 2.1 or CSV without contacting any feeds."""
+    keys = {source.key for source in IOC_SOURCES}
+    if unknown := set(sources or ()) - keys:
+        raise typer.BadParameter(
+            f"Unknown feed key(s): {', '.join(sorted(unknown))}. "
+            f"Choose from: {', '.join(sorted(keys))}.",
+            param_hint="--source",
+        )
+    cache = Cache()
+    kinds = set(types or IOCType)
+    selected = set(sources or keys)
+    feeds = []
+    for source in IOC_SOURCES:
+        if source.key not in selected:
+            continue
+        try:
+            feeds.append(read_source(cache, source, kinds))
+        except FetchError as exc:
+            typer.echo(f"Skipping {source.key}: {exc}", err=True)
+    if not feeds:
+        typer.echo("No readable IOC feeds selected; run threatpulse update.", err=True)
+        raise typer.Exit(1)
+    try:
+        write_export(output, format_, (record for feed in feeds for record in feed))
+    except OSError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--output") from exc
 
 
 @app.command()

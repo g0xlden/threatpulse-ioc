@@ -19,12 +19,46 @@ threatpulse check 1.10.16.1 --format json
 threatpulse check example.org --format md --output indicator.md
 ```
 
-All three commands accept `--format md|json` and `--output FILE`. Without either option they
+`cves`, `update`, and `check` accept `--format md|json` and `--output FILE`. Without either option they
 display a Rich terminal report. When only an output path is given, a `.json` suffix selects
 JSON; otherwise the file is Markdown. `cves` searches a 1–120-day publication window and
 sorts by the best available CVSS score, preferring v4, v3.1, v3.0, then v2 for each CVE.
 If KEV is unavailable, membership is unknown (`null` in JSON); NVD results still appear,
 but the command exits with status 1. A partial `update` reports every source and exits 1.
+
+## Export indicators
+
+Run `threatpulse update` to populate the cache, then export to a file:
+
+```sh
+threatpulse export --format stix --output indicators.json
+threatpulse export --format csv --output phishing.csv --type url --source openphish --source phishtank
+```
+
+Both options `--type` (`ip`, `domain`, or `url`) and `--source` can be repeated.
+Values within an option are alternatives; the type and source filters both have to match.
+Omit either filter to include all its values. Source keys: `spamhaus-drop-v4`,
+`spamhaus-drop-v6`, `openphish`, `phishtank`, `cert-pl`, `emerging-threats`, `cins`, `tor`.
+The `ip` type includes IPv4, IPv6, and CIDRs without expanding networks into addresses.
+
+Export reads only the IOC cache (including stale snapshots) and never fetches feeds or opens
+indicator URLs. It warns about missing or unreadable selected feeds and exits with status 1
+without writing a file if none are readable. If the selected feeds are readable but the
+filters match nothing, CSV contains only a header and the STIX bundle has no objects.
+
+- **STIX 2.1** groups `indicator` objects in a JSON bundle. OpenCTI and MISP can
+  import STIX bundles with their STIX importers; Microsoft Sentinel's file importer
+  expects the bundle's `objects` array, not its wrapper.
+- **CSV** is a UTF-8 lookup file for Splunk or Elastic with fields
+  `type,value,source,observed_at`. Use `value` as the lookup key; exact matches do not
+  cover CIDR members or subdomains. Import it as data, not as a spreadsheet.
+
+Both formats keep one record per indicator and source. The UTC snapshot date
+(`observed_at` in CSV, `valid_from` in STIX) is when the cached feed file was written,
+not when the publisher first saw the indicator. STIX also carries the source key as a
+label and the publisher name and feed URL as an external reference. Review the
+[publisher terms](#sources) before sharing exports. See the
+[Spanish walkthrough](APRENDIZAJE_Y_ARQUITECTURA.md#4-exportar-y-cargar-indicadores) for import steps.
 
 ## Docker
 
@@ -96,6 +130,7 @@ ruff format --check .
 pytest
 ```
 
-Tests use small offline fixtures and mocked requests. See the
+Tests use small offline fixtures and mocked requests, and validate STIX against the bundled
+OASIS STIX 2.1 schemas and pattern rules. See the
 [maintainer guide](MAINTAINER_GUIDE.md) and
 [architecture walkthrough](APRENDIZAJE_Y_ARQUITECTURA.md) in Spanish.
